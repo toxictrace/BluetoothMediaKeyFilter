@@ -111,6 +111,24 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
                         }
                     });
             XposedBridge.log("BTMediaKeyFilter: hooked HFP per-device volume");
+
+            XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.hfp.HeadsetStateMachine",
+                    lpparam.classLoader,
+                    "processVolumeEvent",
+                    int.class,
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            BluetoothDevice device = (BluetoothDevice) XposedHelpers.getObjectField(
+                                    param.thisObject, "mDevice");
+                            if (isSelected(device, "HFP incoming SCO volume")) {
+                                param.setResult(null);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked HFP incoming SCO volume");
         } catch (Throwable t) {
             XposedBridge.log("BTMediaKeyFilter: volume hook failed: " + t);
         }
