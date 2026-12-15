@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
@@ -35,6 +37,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +58,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var hasBluetoothPermission by mutableStateOf(false)
     private var showConfirmation by mutableStateOf(false)
     private var errorMessage by mutableStateOf<String?>(null)
+    private var themeMode by mutableStateOf("system")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,9 +96,10 @@ class MainActivity : ComponentActivity() {
         activeAddress = preferences.getString(SelectionProvider.KEY_ADDRESS, "").orEmpty()
         selectedAddress = preferences.getString(PREF_PENDING_ADDRESS, activeAddress).orEmpty()
         filteringEnabled = preferences.getBoolean(SelectionProvider.KEY_ENABLED, false)
+        themeMode = preferences.getString("theme_mode", "system") ?: "system"
 
         setContent {
-            BtFilterTheme {
+            BtFilterTheme(themeMode) {
                 FilterScreen(
                     devices = pairedDevices,
                     selectedAddress = selectedAddress,
@@ -104,7 +111,9 @@ class MainActivity : ComponentActivity() {
                     onMainAction = ::handleMainAction,
                     onConfirm = ::confirmFiltering,
                     onDismissConfirmation = { showConfirmation = false },
-                    showConfirmation = showConfirmation
+                    showConfirmation = showConfirmation,
+                    themeMode = themeMode,
+                    onThemeModeChange = ::setThemeMode
                 )
             }
         }
@@ -175,6 +184,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setThemeMode(mode: String) {
+        themeMode = mode
+        preferences.edit().putString("theme_mode", mode).apply()
+    }
+
     private fun selectDevice(device: PairedDevice) {
         selectedAddress = device.address
         preferences.edit().putString(PREF_PENDING_ADDRESS, device.address).apply()
@@ -205,9 +219,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BtFilterTheme(content: @Composable () -> Unit) {
+private fun BtFilterTheme(themeMode: String, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
     val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
@@ -232,7 +250,9 @@ private fun FilterScreen(
     onMainAction: () -> Unit,
     onConfirm: () -> Unit,
     onDismissConfirmation: () -> Unit,
-    showConfirmation: Boolean
+    showConfirmation: Boolean,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit
 ) {
     val selectedDevice = devices.firstOrNull {
         it.address.equals(selectedAddress, ignoreCase = true)
@@ -262,6 +282,38 @@ private fun FilterScreen(
                     }
                 },
                 actions = {
+                    Box {
+                        var showThemeMenu by remember { mutableStateOf(false) }
+                        IconButton(onClick = { showThemeMenu = true }) {
+                            Icon(Icons.Filled.Palette, contentDescription = "Тема оформления")
+                        }
+                        DropdownMenu(
+                            expanded = showThemeMenu,
+                            onDismissRequest = { showThemeMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Как в системе") },
+                                onClick = {
+                                    onThemeModeChange("system")
+                                    showThemeMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Светлая") },
+                                onClick = {
+                                    onThemeModeChange("light")
+                                    showThemeMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Тёмная") },
+                                onClick = {
+                                    onThemeModeChange("dark")
+                                    showThemeMenu = false
+                                }
+                            )
+                        }
+                    }
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Обновить список")
                     }
@@ -309,16 +361,26 @@ private fun FilterScreen(
         },
         containerColor = MaterialTheme.colorScheme.surface
     ) { insets ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets),
-            contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 18.dp,
-                bottom = 20.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(insets)
         ) {
+            StatusCard(
+                enabled = filteringEnabled,
+                pendingChange = pendingChange,
+                activeName = activeDevice?.name,
+                selectedName = selectedDevice?.name,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = 20.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
@@ -332,15 +394,6 @@ private fun FilterScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-
-            item {
-                StatusCard(
-                    enabled = filteringEnabled,
-                    pendingChange = pendingChange,
-                    activeName = activeDevice?.name,
-                    selectedName = selectedDevice?.name
-                )
             }
 
             item {
@@ -384,6 +437,7 @@ private fun FilterScreen(
                     )
                 }
             }
+            }
         }
     }
 
@@ -413,7 +467,8 @@ private fun StatusCard(
     enabled: Boolean,
     pendingChange: Boolean,
     activeName: String?,
-    selectedName: String?
+    selectedName: String?,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val title = when {
@@ -435,39 +490,42 @@ private fun StatusCard(
             "Фильтрация будет применяться только к одному выбранному устройству."
     }
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (enabled) colors.primaryContainer else colors.surfaceContainerHigh
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Surface(
                 shape = CircleShape,
                 color = if (enabled) colors.primary else colors.secondaryContainer,
-                modifier = Modifier.size(54.dp)
+                modifier = Modifier.size(42.dp)
             ) {
                 Icon(
                     if (enabled) Icons.Filled.CheckCircle else Icons.Filled.Shield,
                     contentDescription = null,
                     tint = if (enabled) colors.onPrimary else colors.onSecondaryContainer,
-                    modifier = Modifier.padding(14.dp)
+                    modifier = Modifier.padding(10.dp)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (enabled) colors.onPrimaryContainer else colors.onSurface
                 )
                 Text(
                     description,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (enabled) colors.onPrimaryContainer else colors.onSurfaceVariant
                 )
             }
