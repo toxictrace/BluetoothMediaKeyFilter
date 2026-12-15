@@ -80,6 +80,28 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
             XposedBridge.log("BTMediaKeyFilter: hooked AVRCP active-device volume");
 
             XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.avrcp.AvrcpTargetService",
+                    lpparam.classLoader,
+                    "sendVolumeChanged",
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
+                                        param.thisObject, "getA2dpActiveDevice");
+                                if (isSelected(device, "outgoing AVRCP absolute volume")) {
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable t) {
+                                XposedBridge.log(
+                                        "BTMediaKeyFilter: outgoing AVRCP volume check failed: " + t);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked outgoing AVRCP volume");
+
+            XposedHelpers.findAndHookMethod(
                     "com.android.bluetooth.avrcp.AvrcpVolumeManager",
                     lpparam.classLoader,
                     "setVolume",
