@@ -1,6 +1,9 @@
 package dev.toxictrace.btmediakeyfilter;
 
+import android.app.AndroidAppHelper;
+import android.app.Application;
 import android.bluetooth.BluetoothDevice;
+import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
 
@@ -21,6 +24,12 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!TARGET_PACKAGE.equals(lpparam.packageName)) return;
 
+        hookMediaKeys(lpparam);
+        hookAbsoluteVolume(lpparam);
+        hookVoiceRecognition(lpparam);
+    }
+
+    private static void hookMediaKeys(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(
                     "com.android.bluetooth.avrcp.AvrcpTargetService",
@@ -32,57 +41,109 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                BluetoothDevice device = (BluetoothDevice) param.args[0];
-                                if (device == null) return;
-
-                                String address = device.getAddress();
-                                if (address == null) return;
-                                address = address.toUpperCase(Locale.ROOT);
-
-                                Selection selection = readSelection(param.thisObject);
-                                if (selection.enabled && !selection.address.isEmpty()
-                                        && selection.address.equalsIgnoreCase(address)) {
-                                    XposedBridge.log(
-                                            "BTMediaKeyFilter: blocked AVRCP key for " + address);
-                                    param.setResult(null);
-                                }
-                            } catch (Throwable t) {
-                                XposedBridge.log("BTMediaKeyFilter: filter error: " + t);
+                            BluetoothDevice device = (BluetoothDevice) param.args[0];
+                            if (isSelected(device, "AVRCP media key")) {
+                                param.setResult(null);
                             }
                         }
                     });
-            XposedBridge.log(
-                    "BTMediaKeyFilter: hooked AvrcpTargetService.sendMediaKeyEvent(BluetoothDevice,int,boolean)");
+            XposedBridge.log("BTMediaKeyFilter: hooked AVRCP media keys");
         } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: hook installation failed: " + t);
+            XposedBridge.log("BTMediaKeyFilter: media-key hook failed: " + t);
         }
     }
 
-    private static Selection readSelection(Object service) {
-        Object context = XposedHelpers.callMethod(service, "getApplicationContext");
-        Object resolver = XposedHelpers.callMethod(context, "getContentResolver");
-        Cursor cursor = null;
+    private static void hookAbsoluteVolume(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
-            cursor = ((android.content.ContentResolver) resolver).query(
-                    SETTINGS_URI, null, null, null, null);
-            if (cursor == null || !cursor.moveToFirst()) return Selection.DISABLED;
-            boolean enabled = cursor.getInt(cursor.getColumnIndexOrThrow("enabled")) == 1;
-            String address = cursor.getString(cursor.getColumnIndexOrThrow("address"));
-            return new Selection(enabled, address == null ? "" : address.trim());
-        } finally {
-            if (cursor != null) cursor.close();
+            XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.avrcp.AvrcpVolumeManager",
+                    lpparam.classLoader,
+                    "setVolume",
+                    BluetoothDevice.class,
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            BluetoothDevice device = (BluetoothDevice) param.args[0];
+                            if (isSelected(device, "AVRCP volume")) {
+                                param.setResult(null);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked AVRCP per-device volume");
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: volume hook failed: " + t);
         }
     }
 
-    private static final class Selection {
-        static final Selection DISABLED = new Selection(false, "");
-        final boolean enabled;
-        final String address;
+    private static void hookVoiceRecognition(XC_LoadPackage.LoadPackageParam lpparam) {
+        hookVoiceMethod(lpparam, "startVoiceRecognitionByHeadset");
+        hookVoiceMethod(lpparam, "startVoiceRecognition");
+    }
 
-        Selection(boolean enabled, String address) {
-            this.enabled = enabled;
-            this.address = address;
+    private static void hookVoiceMethod(
+            XC_LoadPackage.LoadPackageParam lpparam, String methodName) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.hfp.HeadsetService",
+                    lpparam.classLoader,
+                    methodName,
+                    BluetoothDevice.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            BluetoothDevice device = (BluetoothDevice) param.args[0];
+                            if (isSelected(device, "HFP voice recognition")) {
+                                param.setResult(false);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked HeadsetService." + methodName);
+        } catch (Throwable t) {
+            XposedBridge.log(
+                    "BTMediaKeyFilter: voice-recognition hook failed for "
+                            + methodName + ": " + t);
+        }
+    }
+
+    private static boolean isSelected(BluetoothDevice device, String command) {
+        if (device == null) return false;
+
+        String address = device.getAddress();
+        if (address == null) return false;
+        address = address.toUpperCase(Locale.ROOT);
+
+        try {
+            Application application = AndroidAppHelper.currentApplication();
+            if (application == null) {
+                XposedBridge.log("BTMediaKeyFilter: application context unavailable");
+                return false;
+            }
+
+            ContentResolver resolver = application.getContentResolver();
+            Cursor cursor = null;
+            try {
+                cursor = resolver.query(SETTINGS_URI, null, null, null, null);
+                if (cursor == null || !cursor.moveToFirst()) return false;
+
+                boolean enabled =
+                        cursor.getInt(cursor.getColumnIndexOrThrow("enabled")) == 1;
+                String selectedAddress =
+                        cursor.getString(cursor.getColumnIndexOrThrow("address"));
+
+                if (enabled && selectedAddress != null
+                        && selectedAddress.trim().equalsIgnoreCase(address)) {
+                    XposedBridge.log(
+                            "BTMediaKeyFilter: blocked " + command + " for " + address);
+                    return true;
+                }
+                return false;
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: selection check failed: " + t);
+            return false;
         }
     }
 }
