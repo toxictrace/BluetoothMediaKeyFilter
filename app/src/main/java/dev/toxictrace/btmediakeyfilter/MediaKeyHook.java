@@ -2,7 +2,6 @@ package dev.toxictrace.btmediakeyfilter;
 
 import android.app.AndroidAppHelper;
 import android.app.Application;
-import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.ContentResolver;
 import android.database.Cursor;
@@ -26,8 +25,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
         if (!TARGET_PACKAGE.equals(lpparam.packageName)) return;
 
         hookMediaKeys(lpparam);
-        hookAbsoluteVolume(lpparam);
-        hookVolumeControl(lpparam);
+        hookIncomingHfpVolume(lpparam);
         hookVoiceRecognition(lpparam);
     }
 
@@ -55,193 +53,33 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void hookAbsoluteVolume(XC_LoadPackage.LoadPackageParam lpparam) {
+    private static void hookIncomingHfpVolume(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.avrcp.AvrcpTargetService",
-                    lpparam.classLoader,
-                    "setVolume",
-                    int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
-                                        param.thisObject, "getA2dpActiveDevice");
-                                if (isSelected(device, "AVRCP active-device volume")) {
-                                    param.setResult(null);
-                                }
-                            } catch (Throwable t) {
-                                XposedBridge.log(
-                                        "BTMediaKeyFilter: active-device volume check failed: " + t);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked AVRCP active-device volume");
-
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.avrcp.AvrcpTargetService",
-                    lpparam.classLoader,
-                    "sendVolumeChanged",
-                    int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
-                                        param.thisObject, "getA2dpActiveDevice");
-                                if (isSelected(device, "outgoing AVRCP absolute volume")) {
-                                    param.setResult(null);
-                                }
-                            } catch (Throwable t) {
-                                XposedBridge.log(
-                                        "BTMediaKeyFilter: outgoing AVRCP volume check failed: " + t);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked outgoing AVRCP volume");
-
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.avrcp.AvrcpVolumeManager",
-                    lpparam.classLoader,
-                    "setVolume",
-                    BluetoothDevice.class,
-                    int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            BluetoothDevice device = (BluetoothDevice) param.args[0];
-                            if (isSelected(device, "AVRCP volume")) {
-                                param.setResult(null);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked AVRCP per-device volume");
-
             XposedHelpers.findAndHookMethod(
                     "com.android.bluetooth.hfp.HeadsetNativeInterface",
                     lpparam.classLoader,
-                    "setVolume",
-                    BluetoothDevice.class,
+                    "onVolumeChanged",
                     int.class,
                     int.class,
+                    byte[].class,
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            BluetoothDevice device = (BluetoothDevice) param.args[0];
-                            if (isSelected(device, "HFP device volume")) {
-                                param.setResult(null);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked HFP per-device volume");
-
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.hfp.HeadsetStateMachine",
-                    lpparam.classLoader,
-                    "processVolumeEvent",
-                    int.class,
-                    int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            BluetoothDevice device = (BluetoothDevice) XposedHelpers.getObjectField(
-                                    param.thisObject, "mDevice");
-                            if (isSelected(device, "HFP incoming SCO volume")) {
-                                param.setResult(null);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked HFP incoming SCO volume");
-        } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: volume hook failed: " + t);
-        }
-    }
-
-    private static void hookVolumeControl(XC_LoadPackage.LoadPackageParam lpparam) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.vc.VolumeControlService",
-                    lpparam.classLoader,
-                    "handleVolumeControlChanged",
-                    BluetoothDevice.class,
-                    int.class,
-                    int.class,
-                    boolean.class,
-                    boolean.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            BluetoothDevice device = (BluetoothDevice) param.args[0];
-                            if (device != null) {
-                                if (isSelected(device, "LE Audio VCP volume")) {
+                            try {
+                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
+                                        param.thisObject, "getDevice", param.args[2]);
+                                if (isSelected(device, "incoming HFP volume button")) {
                                     param.setResult(null);
                                 }
-                                return;
-                            }
-
-                            int groupId = (Integer) param.args[1];
-                            if (isSelectedGroup(param.thisObject, groupId)) {
+                            } catch (Throwable t) {
                                 XposedBridge.log(
-                                        "BTMediaKeyFilter: blocked LE Audio VCP group volume "
-                                                + groupId);
-                                param.setResult(null);
+                                        "BTMediaKeyFilter: incoming HFP volume filter failed: " + t);
                             }
                         }
                     });
-            XposedBridge.log("BTMediaKeyFilter: hooked LE Audio VCP volume");
+            XposedBridge.log("BTMediaKeyFilter: hooked incoming HFP volume button");
         } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: VCP volume hook failed: " + t);
-        }
-    }
-
-    private static boolean isSelectedGroup(Object volumeControlService, int groupId) {
-        if (groupId < 0) return false;
-
-        String selectedAddress = getSelectedAddress();
-        if (selectedAddress == null) return false;
-
-        try {
-            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-            if (adapter == null) return false;
-
-            BluetoothDevice selectedDevice = adapter.getRemoteDevice(selectedAddress);
-            Object factory = XposedHelpers.getObjectField(volumeControlService, "mFactory");
-            Object leAudioService = XposedHelpers.callMethod(factory, "getLeAudioService");
-            if (leAudioService == null) return false;
-
-            int selectedGroupId =
-                    (Integer) XposedHelpers.callMethod(
-                            leAudioService, "getGroupId", selectedDevice);
-            return selectedGroupId == groupId;
-        } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: VCP group check failed: " + t);
-            return false;
-        }
-    }
-
-    private static String getSelectedAddress() {
-        try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) return null;
-
-            Cursor cursor = null;
-            try {
-                cursor = application.getContentResolver().query(
-                        SETTINGS_URI, null, null, null, null);
-                if (cursor == null || !cursor.moveToFirst()) return null;
-
-                boolean enabled =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("enabled")) == 1;
-                String address =
-                        cursor.getString(cursor.getColumnIndexOrThrow("address"));
-                return enabled && address != null ? address.trim() : null;
-            } finally {
-                if (cursor != null) cursor.close();
-            }
-        } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: selected-address read failed: " + t);
-            return null;
+            XposedBridge.log("BTMediaKeyFilter: incoming HFP volume hook failed: " + t);
         }
     }
 
