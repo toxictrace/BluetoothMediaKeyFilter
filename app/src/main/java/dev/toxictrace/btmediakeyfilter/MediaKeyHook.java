@@ -25,6 +25,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
         if (!TARGET_PACKAGE.equals(lpparam.packageName)) return;
 
         hookMediaKeys(lpparam);
+        hookIncomingAvrcpVolume(lpparam);
         hookIncomingHfpVolume(lpparam);
         hookVoiceRecognition(lpparam);
     }
@@ -50,6 +51,34 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
             XposedBridge.log("BTMediaKeyFilter: hooked AVRCP media keys");
         } catch (Throwable t) {
             XposedBridge.log("BTMediaKeyFilter: media-key hook failed: " + t);
+        }
+    }
+
+    private static void hookIncomingAvrcpVolume(XC_LoadPackage.LoadPackageParam lpparam) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.avrcp.AvrcpTargetService",
+                    lpparam.classLoader,
+                    "setVolume",
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
+                                        param.thisObject, "getA2dpActiveDevice");
+                                if (isSelected(device, "incoming AVRCP absolute volume")) {
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable t) {
+                                XposedBridge.log(
+                                        "BTMediaKeyFilter: incoming AVRCP volume filter failed: " + t);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked incoming AVRCP absolute volume");
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: incoming AVRCP volume hook failed: " + t);
         }
     }
 
