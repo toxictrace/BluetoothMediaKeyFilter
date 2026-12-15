@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths:
       - '**/*.java'
+      - '**/*.kt'
       - '**/*.xml'
       - '**/*.gradle'
       - 'settings.gradle'

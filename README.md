@@ -1,30 +1,40 @@
 # Bluetooth Media Key Filter
 
-LSPosed prototype for blocking AVRCP media-key events from one selected paired Bluetooth device.
+LSPosed module for filtering control commands from one selected paired Bluetooth headset.
 
-## Current behavior
+## App workflow
 
-- The app lists paired Bluetooth devices with names and MAC addresses.
-- The user selects one device and enables or disables filtering.
-- LSPosed hooks `com.android.bluetooth.avrcp.AvrcpTargetService.sendMediaKeyEvent(BluetoothDevice, int, boolean)`.
-- The hook reads the originating `BluetoothDevice` argument and suppresses the event when its address matches the selection.
-- A2DP audio and HFP are not modified by this hook.
+1. Select a paired Bluetooth headset.
+2. Confirm filtering.
+3. Use the phone normally.
 
-## Important limitation
+The app does not provide separate media-key and volume filters.
 
-The hook depends on the Bluetooth service method signature and class name used by the installed Android build. The tested Evolution X build exposes the method descriptor `(Landroid/bluetooth/BluetoothDevice;IZ)V`.
+## Filtering behavior
 
-The hook installation must be confirmed in LSPosed logs before testing. Other Android builds may use a different implementation.
+- Filters AVRCP media-key events for the selected Bluetooth device.
+- Blocks incoming AVRCP absolute-volume updates when the selected device is the active A2DP device.
+- Sends the current phone media-stream volume back to the headset after a blocked AVRCP volume update.
+- Filters selected HFP control events while allowing the explicitly whitelisted connection, audio-state, and codec-negotiation events.
+- Does not change the phone's media-stream volume when an incoming headset volume update is blocked.
+
+The AVRCP volume hook identifies the device through the active A2DP device because the hooked `setVolume(int)` method does not receive a device argument.
+
+## Compatibility
+
+The hooks depend on the Bluetooth service implementation in the installed Android build. The tested Evolution X build exposes the expected AVRCP service methods. Other builds may use different class names or method signatures.
+
+Check LSPosed logs after enabling the module. A failed hook is logged and does not confirm filtering.
 
 ## Build
 
-- Android Studio with JDK 17
+- JDK 17
 - Android SDK Platform 36
-- Gradle 8.9 or compatible wrapper
-- Build `:app:assembleDebug`
+- Gradle 8.11.1
+- Build task: `gradle :app:assembleDebug`
 
-Install the APK, enable it in LSPosed, select `com.android.bluetooth` in module scope, then reboot Bluetooth or reboot the phone.
+Enable the module in LSPosed and select `com.android.bluetooth` in module scope. Reboot Bluetooth or reboot the phone after changing module scope.
 
 ## Safety
 
-If the hook fails, it logs the error and leaves Bluetooth behavior unchanged. Disabling the module in LSPosed restores the original behavior.
+Disabling filtering in the app stops the module from applying the selected-device rules. Disabling the module in LSPosed restores the original Bluetooth behavior.
