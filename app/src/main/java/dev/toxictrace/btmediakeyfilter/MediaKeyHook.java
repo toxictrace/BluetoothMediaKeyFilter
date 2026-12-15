@@ -2,6 +2,7 @@ package dev.toxictrace.btmediakeyfilter;
 
 import android.app.AndroidAppHelper;
 import android.app.Application;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.ContentResolver;
 import android.database.Cursor;
@@ -26,6 +27,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
 
         hookMediaKeys(lpparam);
         hookAbsoluteVolume(lpparam);
+        hookVolumeControl(lpparam);
         hookVoiceRecognition(lpparam);
     }
 
@@ -131,6 +133,93 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
             XposedBridge.log("BTMediaKeyFilter: hooked HFP incoming SCO volume");
         } catch (Throwable t) {
             XposedBridge.log("BTMediaKeyFilter: volume hook failed: " + t);
+        }
+    }
+
+    private static void hookVolumeControl(XC_LoadPackage.LoadPackageParam lpparam) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.bluetooth.vc.VolumeControlService",
+                    lpparam.classLoader,
+                    "handleVolumeControlChanged",
+                    BluetoothDevice.class,
+                    int.class,
+                    int.class,
+                    boolean.class,
+                    boolean.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            BluetoothDevice device = (BluetoothDevice) param.args[0];
+                            if (device != null) {
+                                if (isSelected(device, "LE Audio VCP volume")) {
+                                    param.setResult(null);
+                                }
+                                return;
+                            }
+
+                            int groupId = (Integer) param.args[1];
+                            if (isSelectedGroup(param.thisObject, groupId)) {
+                                XposedBridge.log(
+                                        "BTMediaKeyFilter: blocked LE Audio VCP group volume "
+                                                + groupId);
+                                param.setResult(null);
+                            }
+                        }
+                    });
+            XposedBridge.log("BTMediaKeyFilter: hooked LE Audio VCP volume");
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: VCP volume hook failed: " + t);
+        }
+    }
+
+    private static boolean isSelectedGroup(Object volumeControlService, int groupId) {
+        if (groupId < 0) return false;
+
+        String selectedAddress = getSelectedAddress();
+        if (selectedAddress == null) return false;
+
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null) return false;
+
+            BluetoothDevice selectedDevice = adapter.getRemoteDevice(selectedAddress);
+            Object factory = XposedHelpers.getObjectField(volumeControlService, "mFactory");
+            Object leAudioService = XposedHelpers.callMethod(factory, "getLeAudioService");
+            if (leAudioService == null) return false;
+
+            int selectedGroupId =
+                    (Integer) XposedHelpers.callMethod(
+                            leAudioService, "getGroupId", selectedDevice);
+            return selectedGroupId == groupId;
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: VCP group check failed: " + t);
+            return false;
+        }
+    }
+
+    private static String getSelectedAddress() {
+        try {
+            Application application = AndroidAppHelper.currentApplication();
+            if (application == null) return null;
+
+            Cursor cursor = null;
+            try {
+                cursor = application.getContentResolver().query(
+                        SETTINGS_URI, null, null, null, null);
+                if (cursor == null || !cursor.moveToFirst()) return null;
+
+                boolean enabled =
+                        cursor.getInt(cursor.getColumnIndexOrThrow("enabled")) == 1;
+                String address =
+                        cursor.getString(cursor.getColumnIndexOrThrow("address"));
+                return enabled && address != null ? address.trim() : null;
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: selected-address read failed: " + t);
+            return null;
         }
     }
 
