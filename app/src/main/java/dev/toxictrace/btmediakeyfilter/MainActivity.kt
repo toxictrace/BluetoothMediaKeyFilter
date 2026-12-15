@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     onDismissConfirmation = { showConfirmation = false },
                     showConfirmation = showConfirmation,
                     themeMode = themeMode,
-                    onThemeModeChange = ::setThemeMode
+                    onThemeModeChange = ::persistThemeMode
                 )
             }
         }
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun setThemeMode(mode: String) {
+    private fun persistThemeMode(mode: String) {
         themeMode = mode
         preferences.edit().putString("theme_mode", mode).apply()
     }
