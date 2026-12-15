@@ -3,6 +3,8 @@ package dev.toxictrace.btmediakeyfilter;
 import android.app.AndroidAppHelper;
 import android.app.Application;
 import android.bluetooth.BluetoothDevice;
+import android.media.AudioManager;
+import android.os.SystemClock;
 import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
@@ -19,6 +21,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
     private static final String TARGET_PACKAGE = "com.android.bluetooth";
     private static final Uri SETTINGS_URI =
             Uri.parse("content://dev.toxictrace.btmediakeyfilter.provider/selection");
+    private static long sLastRestore;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -68,6 +71,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
                                         param.thisObject, "getA2dpActiveDevice");
                                 if (isSelected(device, "incoming AVRCP absolute volume")) {
                                     param.setResult(null);
+                                    restoreHeadsetVolume(param.thisObject, device);
                                 }
                             } catch (Throwable t) {
                                 XposedBridge.log(
@@ -78,6 +82,29 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
             XposedBridge.log("BTMediaKeyFilter: hooked incoming AVRCP absolute volume");
         } catch (Throwable t) {
             XposedBridge.log("BTMediaKeyFilter: incoming AVRCP volume hook failed: " + t);
+        }
+    }
+
+    private static synchronized void restoreHeadsetVolume(Object service, BluetoothDevice device) {
+        long now = SystemClock.uptimeMillis();
+        if (now - sLastRestore < 500) return;
+        sLastRestore = now;
+        try {
+            Application app = AndroidAppHelper.currentApplication();
+            if (app == null || device == null) return;
+            AudioManager audio = app.getSystemService(AudioManager.class);
+            if (audio == null) return;
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            if (max <= 0) return;
+            int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int avrcpVolume = Math.round(current * 127f / max);
+            Object volumeManager = XposedHelpers.getObjectField(service, "mVolumeManager");
+            Object nativeInterface = XposedHelpers.getObjectField(volumeManager, "mNativeInterface");
+            XposedHelpers.callMethod(nativeInterface, "sendVolumeChanged", device, avrcpVolume);
+            XposedBridge.log("BTMediaKeyFilter: restored phone volume " + current + "/" + max
+                    + " as AVRCP " + avrcpVolume + " to " + device.getAddress());
+        } catch (Throwable t) {
+            XposedBridge.log("BTMediaKeyFilter: volume restore failed: " + t);
         }
     }
 
