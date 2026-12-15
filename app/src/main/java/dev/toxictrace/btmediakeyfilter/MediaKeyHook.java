@@ -1,5 +1,6 @@
 package dev.toxictrace.btmediakeyfilter;
 
+import android.bluetooth.BluetoothDevice;
 import android.database.Cursor;
 import android.net.Uri;
 
@@ -25,23 +26,25 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
                     "com.android.bluetooth.avrcp.AvrcpTargetService",
                     lpparam.classLoader,
                     "sendMediaKeyEvent",
+                    BluetoothDevice.class,
                     int.class,
                     boolean.class,
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
-                                Object activeDevice = XposedHelpers.callMethod(
-                                        param.thisObject, "getA2dpActiveDevice");
-                                if (activeDevice == null) return;
+                                BluetoothDevice device = (BluetoothDevice) param.args[0];
+                                if (device == null) return;
 
-                                String activeAddress = ((String) XposedHelpers.callMethod(
-                                        activeDevice, "getAddress")).toUpperCase(Locale.ROOT);
+                                String address = device.getAddress();
+                                if (address == null) return;
+                                address = address.toUpperCase(Locale.ROOT);
 
                                 Selection selection = readSelection(param.thisObject);
                                 if (selection.enabled && !selection.address.isEmpty()
-                                        && selection.address.equalsIgnoreCase(activeAddress)) {
-                                    XposedBridge.log("BTMediaKeyFilter: blocked AVRCP key for " + activeAddress);
+                                        && selection.address.equalsIgnoreCase(address)) {
+                                    XposedBridge.log(
+                                            "BTMediaKeyFilter: blocked AVRCP key for " + address);
                                     param.setResult(null);
                                 }
                             } catch (Throwable t) {
@@ -49,7 +52,8 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
                             }
                         }
                     });
-            XposedBridge.log("BTMediaKeyFilter: hooked AvrcpTargetService.sendMediaKeyEvent");
+            XposedBridge.log(
+                    "BTMediaKeyFilter: hooked AvrcpTargetService.sendMediaKeyEvent(BluetoothDevice,int,boolean)");
         } catch (Throwable t) {
             XposedBridge.log("BTMediaKeyFilter: hook installation failed: " + t);
         }
@@ -75,6 +79,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
         static final Selection DISABLED = new Selection(false, "");
         final boolean enabled;
         final String address;
+
         Selection(boolean enabled, String address) {
             this.enabled = enabled;
             this.address = address;

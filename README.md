@@ -6,17 +6,15 @@ LSPosed prototype for blocking AVRCP media-key events from one selected paired B
 
 - The app lists paired Bluetooth devices with names and MAC addresses.
 - The user selects one device and enables or disables filtering.
-- LSPosed hooks `com.android.bluetooth.avrcp.AvrcpTargetService.sendMediaKeyEvent(int, boolean)`.
-- The hook reads the active A2DP device and suppresses the event when its address matches the selection.
+- LSPosed hooks `com.android.bluetooth.avrcp.AvrcpTargetService.sendMediaKeyEvent(BluetoothDevice, int, boolean)`.
+- The hook reads the originating `BluetoothDevice` argument and suppresses the event when its address matches the selection.
 - A2DP audio and HFP are not modified by this hook.
 
 ## Important limitation
 
-The AOSP Java callback `sendMediaKeyEvent(int, boolean)` does not receive the originating Bluetooth device address. The service obtains the active A2DP device separately. This prototype therefore filters by the active A2DP device, not by a source address carried by the AVRCP event.
+The hook depends on the Bluetooth service method signature and class name used by the installed Android build. The tested Evolution X build exposes the method descriptor `(Landroid/bluetooth/BluetoothDevice;IZ)V`.
 
-With multipoint or multiple simultaneously connected AVRCP devices, the active A2DP device may not uniquely identify the sender. Do not treat this prototype as verified for that case.
-
-The class name and method signature can differ between Android builds. The target is the AOSP `com.android.bluetooth` implementation. Confirm the hook installation in LSPosed logs before testing.
+The hook installation must be confirmed in LSPosed logs before testing. Other Android builds may use a different implementation.
 
 ## Build
 
