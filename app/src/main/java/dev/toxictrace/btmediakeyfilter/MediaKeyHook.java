@@ -26,8 +26,7 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
 
         hookMediaKeys(lpparam);
         hookIncomingAvrcpVolume(lpparam);
-        hookIncomingHfpVolume(lpparam);
-        hookVoiceRecognition(lpparam);
+        hookIncomingHfpEvents(lpparam);
     }
 
     private static void hookMediaKeys(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -82,63 +81,45 @@ public final class MediaKeyHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void hookIncomingHfpVolume(XC_LoadPackage.LoadPackageParam lpparam) {
+    private static void hookIncomingHfpEvents(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
+            Class<?> eventClass = XposedHelpers.findClass(
+                    "com.android.bluetooth.hfp.HeadsetStackEvent",
+                    lpparam.classLoader);
+
             XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.hfp.HeadsetNativeInterface",
+                    "com.android.bluetooth.hfp.HeadsetService",
                     lpparam.classLoader,
-                    "onVolumeChanged",
-                    int.class,
-                    int.class,
-                    byte[].class,
+                    "messageFromNative",
+                    eventClass,
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
-                                BluetoothDevice device = (BluetoothDevice) XposedHelpers.callMethod(
-                                        param.thisObject, "getDevice", param.args[2]);
-                                if (isSelected(device, "incoming HFP volume button")) {
+                                Object event = param.args[0];
+                                BluetoothDevice device = (BluetoothDevice)
+                                        XposedHelpers.getObjectField(event, "device");
+                                int eventType = XposedHelpers.getIntField(event, "type");
+
+                                // Keep HFP connection, audio-state and codec-negotiation events.
+                                if (eventType == 1 || eventType == 2
+                                        || eventType == 17 || eventType == 21) {
+                                    return;
+                                }
+
+                                if (isSelected(device, "incoming HFP control event " + eventType)) {
                                     param.setResult(null);
                                 }
                             } catch (Throwable t) {
                                 XposedBridge.log(
-                                        "BTMediaKeyFilter: incoming HFP volume filter failed: " + t);
+                                        "BTMediaKeyFilter: incoming HFP event filter failed: " + t);
                             }
                         }
                     });
-            XposedBridge.log("BTMediaKeyFilter: hooked incoming HFP volume button");
-        } catch (Throwable t) {
-            XposedBridge.log("BTMediaKeyFilter: incoming HFP volume hook failed: " + t);
-        }
-    }
 
-    private static void hookVoiceRecognition(XC_LoadPackage.LoadPackageParam lpparam) {
-        hookVoiceMethod(lpparam, "startVoiceRecognitionByHeadset");
-        hookVoiceMethod(lpparam, "startVoiceRecognition");
-    }
-
-    private static void hookVoiceMethod(
-            XC_LoadPackage.LoadPackageParam lpparam, String methodName) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                    "com.android.bluetooth.hfp.HeadsetService",
-                    lpparam.classLoader,
-                    methodName,
-                    BluetoothDevice.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            BluetoothDevice device = (BluetoothDevice) param.args[0];
-                            if (isSelected(device, "HFP voice recognition")) {
-                                param.setResult(false);
-                            }
-                        }
-                    });
-            XposedBridge.log("BTMediaKeyFilter: hooked HeadsetService." + methodName);
+            XposedBridge.log("BTMediaKeyFilter: hooked incoming HFP control events");
         } catch (Throwable t) {
-            XposedBridge.log(
-                    "BTMediaKeyFilter: voice-recognition hook failed for "
-                            + methodName + ": " + t);
+            XposedBridge.log("BTMediaKeyFilter: incoming HFP event hook failed: " + t);
         }
     }
 
